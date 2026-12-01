@@ -19,7 +19,11 @@ dotnet add package Iqb.Responses --version 5.2.2-preview.1
 | `net10.0` | .NET 10 and later | none |
 | `netstandard2.0` | .NET Framework 4.6.2 or later (tested with 4.8) and other .NET Standard 2.0 runtimes | `System.Text.Json` 10.0.0 |
 
-Both targets expose the same API and produce the same coding results.
+Both targets expose the same API. Results can differ between runtimes only
+where they depend on the runtime's floating-point math library or Unicode
+data: SOLVER functions other than `cbrt` and `log2` (see
+[SOLVER compatibility](#solver-compatibility)), and case mapping and character
+classification, whose Unicode data is older on .NET Framework.
 
 ## Code a complete response set
 
