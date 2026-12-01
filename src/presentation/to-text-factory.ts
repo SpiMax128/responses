@@ -6,11 +6,11 @@ import {
   SourceType,
   VariableSourceParameters
 } from '@iqbspecs/coding-scheme';
-import { ResponseValueSingleType } from '@iqbspecs/response/response.interface';
-import { VariableInfoInput } from '../variable-info';
-import { CodeAsText, CodingToTextMode } from '../coding-interfaces';
-import { CodingFactory } from '../coding-factory';
-import { normalizeVariableInfoFormat, normalizeVariableInfoType } from '../normalize/variable-info-spelling';
+import { ResponseValueSingleType } from '@iqbspecs/response/response.interface.js';
+import { VariableInfoInput } from '../variable-info.js';
+import { CodeAsText, CodingToTextMode } from '../coding-interfaces.js';
+import { CodingFactory } from '../coding-factory.js';
+import { normalizeVariableInfoFormat, normalizeVariableInfoType } from '../normalize/variable-info-spelling.js';
 
 // Keyed by the VariableInfo 2.x spelling; values in 1.x spelling are
 // normalized before the lookup.
@@ -460,7 +460,6 @@ export abstract class ToTextFactory {
     }
     if (fragmenting) {
       if (returnText.length > 0) returnText += '; ';
-      // eslint-disable-next-line max-len
       returnText += `Es wurde ein Ausdruck festgelegt, mit dem Teile der Antwort
         vor der Kodierung extrahiert werden (Fragmentierung): '${fragmenting}'`;
     }
