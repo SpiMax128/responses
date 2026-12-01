@@ -62,6 +62,21 @@ internal static class DoubleConversion
     }
 
     /// <summary>
+    /// Returns the digits of the shortest decimal that reads back as the finite, positive <see cref="float"/>
+    /// <paramref name="value"/>, like <see cref="ShortestDigits(double)"/>.
+    /// </summary>
+    internal static (string Digits, int PointPosition) ShortestDigits(float value)
+    {
+        var bits = BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
+        var biasedExponent = (bits >> 23) & 0xFF;
+        var fraction = bits & 0x7FFFFF;
+        return ShortestDigitsExact(
+            biasedExponent == 0 ? fraction : fraction | (1 << 23),
+            biasedExponent == 0 ? -149 : biasedExponent - 150,
+            fraction == 0 && biasedExponent > 1);
+    }
+
+    /// <summary>
     /// Returns the digits of the shortest decimal that reads back as the positive binary floating-point number
     /// <paramref name="mantissa"/> × 2^<paramref name="exponent"/>; among equally short ones the closest, and on a tie
     /// the even one. <paramref name="asymmetric"/> marks exact powers of two above the smallest normal.
@@ -172,6 +187,18 @@ internal static class DoubleConversion
         Span<char> digits = stackalloc char[MaxShortestDigits];
         var digitCount = ShortestDigits(Math.Abs(value), digits, out var pointPosition);
         return FormatRoundTrip(negative, digits.Slice(0, digitCount), pointPosition, 17, destination);
+    }
+
+    /// <summary>
+    /// Writes the finite <paramref name="value"/> as <c>float.ToString("R")</c> does on .NET Core 3.0 and later
+    /// (<c>"0.1"</c>, <c>"1E+10"</c>), and returns the length; see <see cref="FormatRoundTrip(double, Span{char})"/>.
+    /// </summary>
+    internal static int FormatRoundTrip(float value, Span<char> destination)
+    {
+        var negative = value < 0 || (value == 0f && float.IsNegativeInfinity(1f / value));
+        if (value == 0f) return FormatRoundTrip(negative, "0".AsSpan(), 1, 9, destination);
+        var (digits, pointPosition) = ShortestDigits(Math.Abs(value));
+        return FormatRoundTrip(negative, digits.AsSpan(), pointPosition, 9, destination);
     }
 
     /// <summary>

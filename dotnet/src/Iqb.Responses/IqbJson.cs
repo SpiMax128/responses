@@ -112,6 +112,21 @@ internal static class JsonValue
         }
     }
 
+    /// <summary>
+    /// Writes a JSON number as System.Text.Json does on .NET 10, with the shortest digits that read back as the float.
+    /// On .NET Framework it writes nine significant digits, so 0.1f would read back as 0.100000001.
+    /// </summary>
+    internal static void WriteSingle(Utf8JsonWriter writer, float value)
+    {
+        if (float.IsNaN(value) || float.IsInfinity(value))
+        {
+            writer.WriteNumberValue(value); // rejects NaN and infinities as before
+            return;
+        }
+        Span<char> text = stackalloc char[DoubleConversion.MaxRoundTripLength];
+        writer.WriteRawValue(text.Slice(0, DoubleConversion.FormatRoundTrip(value, text)), skipInputValidation: true);
+    }
+
     internal static void Write(Utf8JsonWriter writer, object? value, JsonSerializerOptions options)
     {
         switch (value)
@@ -135,7 +150,7 @@ internal static class JsonValue
                 writer.WriteNumberValue(number);
                 break;
             case float number:
-                writer.WriteNumberValue(number);
+                WriteSingle(writer, number);
                 break;
             case double number:
                 WriteDouble(writer, number);

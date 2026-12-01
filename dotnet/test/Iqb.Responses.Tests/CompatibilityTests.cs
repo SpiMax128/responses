@@ -171,6 +171,46 @@ public sealed class CompatibilityTests
         Assert.Null(JsonSerializer.Deserialize<Response>("{\"id\":\"x\",\"score\":null}", IqbJson.Options)!.Score);
     }
 
+    [Theory]
+    [InlineData(0.1f, "0.1", 0.1d)]
+    [InlineData(-2.5f, "-2.5", -2.5d)]
+    [InlineData(-0f, "-0", -0d)]
+    [InlineData(16777216f, "16777216", 16777216d)]
+    [InlineData(1e10f, "1E+10", 1e10d)]
+    [InlineData(float.MaxValue, "3.4028235E+38", 3.4028235e38d)]
+    [InlineData(float.Epsilon, "1E-45", 1e-45d)]
+    [InlineData(1.17549435e-38f, "1.1754944E-38", 1.1754944e-38d)]
+    public void Float_values_are_written_like_System_Text_Json_on_NET_10(float value, string expected, double readBack)
+    {
+        Assert.Equal("{\"id\":\"x\",\"status\":\"UNSET\",\"value\":" + expected + "}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = value }, IqbJson.Options));
+        var clone = IqbJson.Clone(new Response { Id = "x", Value = value });
+        Assert.Equal(BitConverter.DoubleToInt64Bits(readBack), BitConverter.DoubleToInt64Bits((double)clone.Value!));
+    }
+
+    [Fact]
+    public void Float_values_are_coded_like_their_text()
+    {
+        var coding = new VariableCodingData
+        {
+            Id = "x",
+            SourceType = "BASE",
+            Codes =
+            [
+                new CodeData
+                {
+                    Id = 1d,
+                    Type = "FULL_CREDIT",
+                    Score = 1d,
+                    RuleSets = [new RuleSet { Rules = [new CodingRule { Method = "NUMERIC_MATCH", Parameters = ["0.1"] }] }]
+                }
+            ]
+        };
+        var result = CodingFactory.Code(new Response { Id = "x", Status = ResponseStatus.ValueChanged, Value = 0.1f }, coding);
+        Assert.Equal(ResponseStatus.CodingComplete, result.Status);
+        Assert.Equal(1d, result.Code);
+    }
+
     [Fact]
     public void Fast_shortest_digits_agree_with_exact_arithmetic()
     {
