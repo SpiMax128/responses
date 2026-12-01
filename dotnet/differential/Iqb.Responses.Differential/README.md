@@ -8,7 +8,7 @@ and compare its results with the TypeScript reference. See
 
 ## Requirements
 
-- .NET 10 SDK
+- .NET 11 SDK and the .NET 10 runtime
 - Node.js 24 and npm
 
 ## Run

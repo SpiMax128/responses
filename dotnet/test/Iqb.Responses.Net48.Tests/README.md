@@ -16,20 +16,20 @@ The project is Windows only and is therefore not part of
 ## Requirements
 
 - Windows with .NET Framework 4.8 (no developer pack needed)
-- .NET 10 SDK
+- .NET 11 SDK
 
 ## Run
 
 From the repository root:
 
 ```bat
-dotnet test dotnet\test\Iqb.Responses.Net48.Tests --configuration Release
+dotnet test --project dotnet\test\Iqb.Responses.Net48.Tests --configuration Release
 ```
 
 To run the `net10.0` and `net48` suites together:
 
 ```bat
-dotnet test dotnet\Iqb.Responses.Net48.sln --configuration Release
+dotnet test --solution dotnet\Iqb.Responses.Net48.sln --configuration Release
 ```
 
 In Visual Studio, open `dotnet\Iqb.Responses.Net48.sln`; the Test Explorer

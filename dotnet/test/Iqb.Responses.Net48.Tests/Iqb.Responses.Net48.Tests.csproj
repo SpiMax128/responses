@@ -12,9 +12,7 @@
     <Compile Include="../Iqb.Responses.Tests/**/*.cs" Exclude="../Iqb.Responses.Tests/bin/**;../Iqb.Responses.Tests/obj/**" LinkBase="Iqb.Responses.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
-    <PackageReference Include="xunit.v3" Version="3.2.2" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Iqb.Responses/Iqb.Responses.csproj" />

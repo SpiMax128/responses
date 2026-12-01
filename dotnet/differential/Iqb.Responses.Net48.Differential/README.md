@@ -14,7 +14,7 @@ The project is Windows only and is therefore not part of
 ## Requirements
 
 - Windows with .NET Framework 4.8 (no developer pack needed)
-- .NET 10 SDK
+- .NET 11 SDK
 - Node.js 24 and npm
 
 ## Run
