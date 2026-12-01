@@ -171,6 +171,40 @@ public sealed class CompatibilityTests
         Assert.Null(JsonSerializer.Deserialize<Response>("{\"id\":\"x\",\"score\":null}", IqbJson.Options)!.Score);
     }
 
+    [Fact]
+    public void Fast_shortest_digits_agree_with_exact_arithmetic()
+    {
+        static (string, int) Exact(double value)
+        {
+            var bits = BitConverter.DoubleToInt64Bits(value);
+            var biasedExponent = (int)((bits >> 52) & 0x7FF);
+            var fraction = bits & 0xFFFFFFFFFFFFFL;
+            return DoubleConversion.ShortestDigitsExact(
+                biasedExponent == 0 ? fraction : fraction | (1L << 52),
+                biasedExponent == 0 ? -1074 : biasedExponent - 1075,
+                fraction == 0 && biasedExponent > 1);
+        }
+
+        var values = new List<double> { double.Epsilon, double.MaxValue, 2.2250738585072014e-308, 2.2250738585072009e-308 };
+        for (var exponent = -1074; exponent <= 1023; exponent++)
+        {
+            var power = Math.Pow(2, exponent);
+            values.Add(power);
+            values.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(power) + 1));
+            if (exponent > -1074) values.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(power) - 1));
+        }
+        var random = new Random(20261201);
+        for (var i = 0; i < 50_000; i++)
+        {
+            values.Add(BitConverter.Int64BitsToDouble((long)(random.NextDouble() * 0x7FEFFFFFFFFFFFFFL) + 1));
+            values.Add(random.Next(1, 1_000_000) / Math.Pow(10, random.Next(0, 8)));
+        }
+        foreach (var value in values)
+        {
+            Assert.Equal(Exact(value), DoubleConversion.ShortestDigits(value));
+        }
+    }
+
     [Theory]
     [InlineData("İ", "i\u0307")]
     [InlineData("ΟΣ", "ος")]

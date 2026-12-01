@@ -74,19 +74,22 @@ internal static class JsonValue
     };
 
     /// <summary>
-    /// Reads a JSON number with <see cref="DoubleConversion.TryParse"/>, so that every target rounds it identically.
-    /// System.Text.Json parses through the runtime, which on .NET Framework does not round numbers with more than
-    /// 15 significant digits correctly.
+    /// Reads a JSON number with <see cref="DoubleConversion.TryParse(ReadOnlySpan{char}, out double)"/>, so that
+    /// every target rounds it identically. System.Text.Json parses through the runtime, which on .NET Framework does
+    /// not round numbers with more than 15 significant digits correctly.
     /// </summary>
     internal static double ReadDouble(ref Utf8JsonReader reader)
     {
         // Other tokens are rejected by GetDouble exactly as without this converter.
         if (reader.TokenType != JsonTokenType.Number) return reader.GetDouble();
-        var bytes = reader.HasValueSequence
+        ReadOnlySpan<byte> bytes = reader.HasValueSequence
             ? System.Buffers.BuffersExtensions.ToArray(reader.ValueSequence)
-            : reader.ValueSpan.ToArray();
+            : reader.ValueSpan;
+        // JSON number tokens are ASCII.
+        Span<char> text = bytes.Length <= 64 ? stackalloc char[bytes.Length] : new char[bytes.Length];
+        for (var i = 0; i < bytes.Length; i++) text[i] = (char)bytes[i];
         // Every JSON number token is valid input; numbers beyond the double range become infinities, as before.
-        if (!DoubleConversion.TryParse(System.Text.Encoding.UTF8.GetString(bytes), out var value))
+        if (!DoubleConversion.TryParse(text, out var value))
             throw new JsonException("Invalid JSON number.");
         return value;
     }
@@ -99,9 +102,14 @@ internal static class JsonValue
     internal static void WriteDouble(Utf8JsonWriter writer, double value)
     {
         if (double.IsFinite(value))
-            writer.WriteRawValue(DoubleConversion.ToRoundTripString(value), skipInputValidation: true);
+        {
+            Span<char> text = stackalloc char[DoubleConversion.MaxRoundTripLength];
+            writer.WriteRawValue(text.Slice(0, DoubleConversion.FormatRoundTrip(value, text)), skipInputValidation: true);
+        }
         else
+        {
             writer.WriteNumberValue(value); // rejects NaN and infinities as before
+        }
     }
 
     internal static void Write(Utf8JsonWriter writer, object? value, JsonSerializerOptions options)

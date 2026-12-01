@@ -20,23 +20,58 @@ internal static class DoubleConversion
         1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
     ];
 
+    /// <summary>The most digits <see cref="ShortestDigits(double, Span{char}, out int)"/> writes.</summary>
+    internal const int MaxShortestDigits = 18;
+
     /// <summary>
     /// Returns the digits of the shortest decimal that reads back as the finite, positive <paramref name="value"/>;
     /// among equally short ones the closest, and on a tie the even one, as ECMAScript's Number::toString requires.
     /// The value equals <c>0.Digits × 10^PointPosition</c>.
     /// </summary>
-    /// <remarks>The free-format algorithm of Burger and Dybvig, using exact integer arithmetic.</remarks>
     internal static (string Digits, int PointPosition) ShortestDigits(double value)
+    {
+        Span<char> digits = stackalloc char[MaxShortestDigits];
+        var length = ShortestDigits(value, digits, out var pointPosition);
+        return (digits.Slice(0, length).ToString(), pointPosition);
+    }
+
+    /// <summary>
+    /// Writes the digits described by <see cref="ShortestDigits(double)"/> to <paramref name="digits"/>, which holds
+    /// at least <see cref="MaxShortestDigits"/> characters, and returns their number.
+    /// </summary>
+    /// <remarks>
+    /// Like V8, this tries the fast Grisu3 algorithm first and falls back to exact integer arithmetic for the
+    /// few values (about 0.5 %) for which Grisu3 cannot guarantee the result.
+    /// </remarks>
+    internal static int ShortestDigits(double value, Span<char> digits, out int pointPosition)
     {
         var bits = BitConverter.DoubleToInt64Bits(value);
         var biasedExponent = (int)((bits >> 52) & 0x7FF);
         var fraction = bits & 0xFFFFFFFFFFFFFL;
         var mantissa = biasedExponent == 0 ? fraction : fraction | (1L << 52);
         var exponent = biasedExponent == 0 ? -1074 : biasedExponent - 1075;
-        // A reader rounding half to even maps the interval boundaries to this value iff its mantissa is even.
-        var inclusive = (mantissa & 1) == 0;
         // At an exact power of two the next smaller double is only half as far away as the next larger one.
         var asymmetric = fraction == 0 && biasedExponent > 1;
+        if (Grisu3.TryShortest((ulong)mantissa, exponent, asymmetric, digits, out var length, out pointPosition))
+            return length;
+
+        var (exactDigits, exactPointPosition) = ShortestDigitsExact(mantissa, exponent, asymmetric);
+        exactDigits.AsSpan().CopyTo(digits);
+        pointPosition = exactPointPosition;
+        return exactDigits.Length;
+    }
+
+    /// <summary>
+    /// Returns the digits of the shortest decimal that reads back as the positive binary floating-point number
+    /// <paramref name="mantissa"/> × 2^<paramref name="exponent"/>; among equally short ones the closest, and on a tie
+    /// the even one. <paramref name="asymmetric"/> marks exact powers of two above the smallest normal.
+    /// </summary>
+    /// <remarks>The free-format algorithm of Burger and Dybvig, using exact integer arithmetic.</remarks>
+    internal static (string Digits, int PointPosition) ShortestDigitsExact(long mantissa, int exponent, bool asymmetric)
+    {
+        // A reader rounding half to even maps the interval boundaries to this value iff its mantissa is even.
+        var inclusive = (mantissa & 1) == 0;
+        var value = mantissa * Math.Pow(2, exponent);
 
         // value = r / s; the boundaries of its rounding interval are (r - mMinus) / s and (r + mPlus) / s.
         BigInteger r, s, mPlus, mMinus;
@@ -114,24 +149,83 @@ internal static class DoubleConversion
     /// <summary>
     /// Formats the finite <paramref name="value"/> exactly as <c>double.ToString("R")</c> does on .NET Core 3.0 and
     /// later (<c>"1E+21"</c>, <c>"1E-07"</c>, <c>"0.0001"</c>, <c>"-0"</c>), but with the digits of
-    /// <see cref="ShortestDigits"/>: .NET 10 up to 10.0.14 misformats some exact powers of two, and .NET Framework
+    /// <see cref="ShortestDigits(double)"/>: .NET 10 up to 10.0.14 misformats some exact powers of two, and .NET Framework
     /// emits up to 17 digits that are not always correctly rounded and drops the sign of negative zero.
     /// </summary>
     internal static string ToRoundTripString(double value)
     {
-        if (value == 0d) return BitConverter.DoubleToInt64Bits(value) < 0 ? "-0" : "0";
-        var sign = value < 0 ? "-" : string.Empty;
-        var (digits, pointPosition) = ShortestDigits(Math.Abs(value));
-        if (pointPosition > 17 || pointPosition < -3)
+        Span<char> text = stackalloc char[MaxRoundTripLength];
+        return text.Slice(0, FormatRoundTrip(value, text)).ToString();
+    }
+
+    /// <summary>The most characters <see cref="FormatRoundTrip(double, Span{char})"/> writes.</summary>
+    internal const int MaxRoundTripLength = 40;
+
+    /// <summary>
+    /// Writes <see cref="ToRoundTripString"/>'s text to <paramref name="destination"/>, which holds at least
+    /// <see cref="MaxRoundTripLength"/> characters, and returns its length.
+    /// </summary>
+    internal static int FormatRoundTrip(double value, Span<char> destination)
+    {
+        var negative = value < 0 || (value == 0d && BitConverter.DoubleToInt64Bits(value) < 0);
+        if (value == 0d) return FormatRoundTrip(negative, "0".AsSpan(), 1, 17, destination);
+        Span<char> digits = stackalloc char[MaxShortestDigits];
+        var digitCount = ShortestDigits(Math.Abs(value), digits, out var pointPosition);
+        return FormatRoundTrip(negative, digits.Slice(0, digitCount), pointPosition, 17, destination);
+    }
+
+    /// <summary>
+    /// Writes <c>0.<paramref name="digits"/> × 10^<paramref name="pointPosition"/></c> in the layout of the "R"
+    /// format, which switches to exponential notation above <paramref name="maxRoundTripDigits"/> integer digits and
+    /// below 0.0001.
+    /// </summary>
+    private static int FormatRoundTrip(
+        bool negative, ReadOnlySpan<char> digits, int pointPosition, int maxRoundTripDigits, Span<char> destination)
+    {
+        var length = 0;
+        if (negative) destination[length++] = '-';
+        var digitCount = digits.Length;
+        if (pointPosition > maxRoundTripDigits || pointPosition < -3)
         {
+            destination[length++] = digits[0];
+            if (digitCount > 1)
+            {
+                destination[length++] = '.';
+                Append(destination, ref length, digits.Slice(1));
+            }
             var exponent = pointPosition - 1;
-            var mantissa = digits.Length == 1 ? digits : digits[0] + "." + digits.Substring(1);
-            return sign + mantissa + "E" + (exponent < 0 ? "-" : "+") +
-                   Math.Abs(exponent).ToString("00", CultureInfo.InvariantCulture);
+            destination[length++] = 'E';
+            destination[length++] = exponent < 0 ? '-' : '+';
+            exponent = Math.Abs(exponent);
+            if (exponent >= 100) destination[length++] = (char)('0' + exponent / 100);
+            destination[length++] = (char)('0' + exponent / 10 % 10);
+            destination[length++] = (char)('0' + exponent % 10);
         }
-        if (pointPosition <= 0) return sign + "0." + new string('0', -pointPosition) + digits;
-        if (pointPosition >= digits.Length) return sign + digits + new string('0', pointPosition - digits.Length);
-        return sign + digits.Substring(0, pointPosition) + "." + digits.Substring(pointPosition);
+        else if (pointPosition <= 0)
+        {
+            destination[length++] = '0';
+            destination[length++] = '.';
+            for (var i = 0; i < -pointPosition; i++) destination[length++] = '0';
+            Append(destination, ref length, digits);
+        }
+        else if (pointPosition >= digitCount)
+        {
+            Append(destination, ref length, digits);
+            for (var i = digitCount; i < pointPosition; i++) destination[length++] = '0';
+        }
+        else
+        {
+            Append(destination, ref length, digits.Slice(0, pointPosition));
+            destination[length++] = '.';
+            Append(destination, ref length, digits.Slice(pointPosition));
+        }
+        return length;
+
+        static void Append(Span<char> destination, ref int length, ReadOnlySpan<char> text)
+        {
+            text.CopyTo(destination.Slice(length));
+            length += text.Length;
+        }
     }
 
     /// <summary>
@@ -139,7 +233,10 @@ internal static class DoubleConversion
     /// both) to the nearest double, rounding half to even; overflow yields an infinity. The results equal those of
     /// <c>double.TryParse</c> on .NET Core 3.0 and later, but unlike the runtime this is exact on .NET Framework too.
     /// </summary>
-    internal static bool TryParse(string text, out double value)
+    internal static bool TryParse(string text, out double value) => TryParse(text.AsSpan(), out value);
+
+    /// <inheritdoc cref="TryParse(string, out double)"/>
+    internal static bool TryParse(ReadOnlySpan<char> text, out double value)
     {
         value = 0d;
         var position = 0;
@@ -150,27 +247,20 @@ internal static class DoubleConversion
             position++;
         }
 
-        var significand = new StringBuilder();
-        var decimalExponent = 0L;
-        var hasDigits = false;
-        while (position < text.Length && IsAsciiDigit(text[position]))
-        {
-            if (significand.Length > 0 || text[position] != '0') significand.Append(text[position]);
-            hasDigits = true;
-            position++;
-        }
+        var integerStart = position;
+        while (position < text.Length && IsAsciiDigit(text[position])) position++;
+        var integerDigits = text.Slice(integerStart, position - integerStart);
+        var fractionDigits = ReadOnlySpan<char>.Empty;
         if (position < text.Length && text[position] == '.')
         {
-            position++;
-            while (position < text.Length && IsAsciiDigit(text[position]))
-            {
-                if (significand.Length > 0 || text[position] != '0') significand.Append(text[position]);
-                decimalExponent--;
-                hasDigits = true;
-                position++;
-            }
+            var fractionStart = ++position;
+            while (position < text.Length && IsAsciiDigit(text[position])) position++;
+            fractionDigits = text.Slice(fractionStart, position - fractionStart);
         }
-        if (!hasDigits) return false;
+        var totalDigits = integerDigits.Length + fractionDigits.Length;
+        if (totalDigits == 0) return false;
+
+        long decimalExponent = -fractionDigits.Length;
         if (position < text.Length && text[position] is 'e' or 'E')
         {
             position++;
@@ -193,18 +283,18 @@ internal static class DoubleConversion
         }
         if (position != text.Length) return false;
 
-        var digitCount = significand.Length;
-        while (digitCount > 0 && significand[digitCount - 1] == '0')
-        {
-            digitCount--;
-            decimalExponent++;
-        }
-        significand.Length = digitCount;
+        // The significant digits are those from the first to the last non-zero one.
+        var first = 0;
+        while (first < totalDigits && DigitAt(integerDigits, fractionDigits, first) == '0') first++;
+        var last = totalDigits - 1;
+        while (last >= first && DigitAt(integerDigits, fractionDigits, last) == '0') last--;
+        var digitCount = last - first + 1;
+        decimalExponent += totalDigits - 1 - last;
 
         double magnitude;
-        if (digitCount == 0 || digitCount + decimalExponent < -324)
+        if (digitCount <= 0 || digitCount + decimalExponent < -324)
         {
-            // Below 10^-324, less than half the smallest subnormal.
+            // Zero, or below 10^-324, less than half the smallest subnormal.
             magnitude = 0d;
         }
         else if (digitCount - 1 + decimalExponent > 309)
@@ -214,14 +304,18 @@ internal static class DoubleConversion
         else if (digitCount <= 15 && decimalExponent is >= -22 and <= 22)
         {
             // Both operands are exact doubles, so a single correctly rounded operation gives the result.
-            var digits = (double)long.Parse(significand.ToString(), NumberStyles.None, CultureInfo.InvariantCulture);
+            var significand = 0L;
+            for (var i = first; i <= last; i++)
+                significand = significand * 10 + (DigitAt(integerDigits, fractionDigits, i) - '0');
             magnitude = decimalExponent < 0
-                ? digits / ExactPowersOfTen[-decimalExponent]
-                : digits * ExactPowersOfTen[decimalExponent];
+                ? significand / ExactPowersOfTen[-decimalExponent]
+                : significand * ExactPowersOfTen[decimalExponent];
         }
         else
         {
-            var digits = BigInteger.Parse(significand.ToString(), NumberStyles.None, CultureInfo.InvariantCulture);
+            var significandText = new char[digitCount];
+            for (var i = 0; i < digitCount; i++) significandText[i] = DigitAt(integerDigits, fractionDigits, first + i);
+            var digits = BigInteger.Parse(new string(significandText), NumberStyles.None, CultureInfo.InvariantCulture);
             magnitude = decimalExponent < 0
                 ? FromRatio(digits, BigInteger.Pow(10, (int)-decimalExponent))
                 : FromRatio(digits * BigInteger.Pow(10, (int)decimalExponent), BigInteger.One);
@@ -229,6 +323,9 @@ internal static class DoubleConversion
         value = negative ? -magnitude : magnitude;
         return true;
     }
+
+    private static char DigitAt(ReadOnlySpan<char> integerDigits, ReadOnlySpan<char> fractionDigits, int index) =>
+        index < integerDigits.Length ? integerDigits[index] : fractionDigits[index - integerDigits.Length];
 
     /// <summary>Rounds the positive rational <paramref name="numerator"/> / <paramref name="denominator"/> to the nearest double, half to even.</summary>
     private static double FromRatio(BigInteger numerator, BigInteger denominator)
