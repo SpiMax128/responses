@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Iqb.Responses;
 
 /// <summary>Provides the JSON options required by the IQB wire contracts.</summary>
-public static class IqbJson
+public static partial class IqbJson
 {
     /// <summary>Gets shared camel-case JSON options with IQB union-value converters.</summary>
     public static JsonSerializerOptions Options { get; } = CreateOptions();
@@ -19,9 +19,15 @@ public static class IqbJson
         };
         options.Converters.Add(new ResponseValueJsonConverter());
         options.Converters.Add(new ScalarUnionJsonConverter());
-        options.Converters.Add(new ExactDoubleJsonConverter());
+        UseExactDoubleProperties(options);
         return options;
     }
+
+    /// <summary>
+    /// Makes the <see cref="double"/> properties of the IQB contracts read and write exactly where System.Text.Json
+    /// does not: implemented in <c>Polyfills/IqbJson.ExactDoubles.cs</c> for netstandard2.0.
+    /// </summary>
+    static partial void UseExactDoubleProperties(JsonSerializerOptions options);
 
     internal static T Clone<T>(T value)
     {
@@ -169,58 +175,6 @@ internal static class JsonValue
             default:
                 JsonSerializer.Serialize(writer, value, value.GetType(), options);
                 break;
-        }
-    }
-}
-
-/// <summary>
-/// Reads and writes <see cref="double"/> properties like <see cref="JsonValue.ReadDouble"/> and
-/// <see cref="JsonValue.WriteDouble"/>, honoring <see cref="JsonSerializerOptions.NumberHandling"/> as the built-in
-/// converter does.
-/// </summary>
-internal sealed class ExactDoubleJsonConverter : JsonConverter<double>
-{
-    public override double Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-    {
-        if (reader.TokenType != JsonTokenType.String) return JsonValue.ReadDouble(ref reader);
-
-        var handling = options.NumberHandling;
-        var text = reader.GetString()!;
-        if ((handling & JsonNumberHandling.AllowNamedFloatingPointLiterals) != 0)
-        {
-            switch (text)
-            {
-                case "NaN": return double.NaN;
-                case "Infinity": return double.PositiveInfinity;
-                case "-Infinity": return double.NegativeInfinity;
-            }
-        }
-        // Like System.Text.Json, numbers in strings must be finite.
-        if ((handling & JsonNumberHandling.AllowReadingFromString) != 0 &&
-            DoubleConversion.TryParse(text, out var value) && double.IsFinite(value))
-            return value;
-        throw new JsonException($"The JSON value could not be converted to {typeof(double)}.");
-    }
-
-    public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options)
-    {
-        var handling = options.NumberHandling;
-        if (!double.IsFinite(value) && (handling & JsonNumberHandling.AllowNamedFloatingPointLiterals) != 0)
-        {
-            writer.WriteStringValue(double.IsNaN(value) ? "NaN" : value > 0 ? "Infinity" : "-Infinity");
-        }
-        else if (double.IsFinite(value) && (handling & JsonNumberHandling.WriteAsString) != 0)
-        {
-            // Written raw, because WriteStringValue would escape the '+' of exponents.
-            Span<char> text = stackalloc char[DoubleConversion.MaxRoundTripLength + 2];
-            text[0] = '"';
-            var length = DoubleConversion.FormatRoundTrip(value, text.Slice(1)) + 1;
-            text[length++] = '"';
-            writer.WriteRawValue(text.Slice(0, length), skipInputValidation: true);
-        }
-        else
-        {
-            JsonValue.WriteDouble(writer, value);
         }
     }
 }
