@@ -79,6 +79,32 @@
       }
     },
     {
+      "id": "log2-last-bit",
+      "category": "floating-point-runtime",
+      "expectation": "must-match",
+      "comparison": "derive-number-1-ulp",
+      "request": {
+        "protocolVersion": 1,
+        "kind": "case",
+        "id": "boundary:log2-last-bit",
+        "input": {
+          "baseVariables": [],
+          "variableCodings": [
+            {
+              "id": "d",
+              "alias": "d",
+              "sourceType": "SOLVER",
+              "deriveSources": [],
+              "sourceParameters": { "solverExpression": "log2(0.08035121792012412)", "processing": [] },
+              "codes": []
+            }
+          ],
+          "responses": []
+        },
+        "calls": [{ "op": "deriveValue", "codingIndex": 0, "sourceResponseIndexes": [] }]
+      }
+    },
+    {
       "id": "unicode-property-regex",
       "category": "regex-dialect",
       "expectation": "runtime-specific",
