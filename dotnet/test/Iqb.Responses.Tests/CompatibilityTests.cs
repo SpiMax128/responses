@@ -120,6 +120,38 @@ public sealed class CompatibilityTests
     }
 
     [Fact]
+    public void Number_parsing_is_exact_for_long_input()
+    {
+        // Just above or below the exact midpoint between a double and its successor, with digits far beyond the
+        // 768 that are evaluated exactly, the input rounds up or down respectively.
+        var random = new Random(20261202);
+        for (var i = 0; i < 2_000; i++)
+        {
+            var bits = (long)(random.NextDouble() * 0x7FEFFFFFFFFFFFFFL) + 1;
+            var biasedExponent = (int)((bits >> 52) & 0x7FF);
+            var mantissa = biasedExponent == 0 ? bits & 0xFFFFFFFFFFFFFL : (bits & 0xFFFFFFFFFFFFFL) | (1L << 52);
+            var exponent = (biasedExponent == 0 ? -1074 : biasedExponent - 1075) - 1;
+            var twiceMidpoint = new System.Numerics.BigInteger(2 * mantissa + 1);
+            var digits = exponent >= 0 ? twiceMidpoint << exponent : twiceMidpoint * System.Numerics.BigInteger.Pow(5, -exponent);
+            var decimalExponent = Math.Min(exponent, 0);
+            var tailLength = random.Next(1, 2_000);
+
+            var above = digits + new string('0', tailLength - 1) + "1e" + (decimalExponent - tailLength);
+            Assert.True(DoubleConversion.TryParse(above, out var up));
+            Assert.Equal(bits + 1, BitConverter.DoubleToInt64Bits(up));
+
+            var below = (digits - 1) + new string('9', tailLength) + "e" + (decimalExponent - tailLength);
+            Assert.True(DoubleConversion.TryParse(below, out var down));
+            Assert.Equal(bits, BitConverter.DoubleToInt64Bits(down));
+        }
+
+        Assert.True(DoubleConversion.TryParse("0." + new string('3', 1_000_000), out var third));
+        Assert.Equal(1d / 3d, third);
+        Assert.True(DoubleConversion.TryParse(new string('9', 1_000_000) + "e-999700", out var large));
+        Assert.Equal(1e300d, large);
+    }
+
+    [Fact]
     public void Json_numbers_round_trip_exactly()
     {
         const string json = "{\"id\":\"x\",\"status\":\"VALUE_CHANGED\",\"value\":[2.9802322387695312e-8,0.30000000000000004,-0]," +

@@ -20,6 +20,9 @@ internal static class DoubleConversion
         1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
     ];
 
+    /// <summary>The significant digits <see cref="TryParse(ReadOnlySpan{char}, out double)"/> evaluates: 768 and a sticky digit.</summary>
+    private const int MaxExactDigits = 769;
+
     /// <summary>The most digits <see cref="ShortestDigits(double, Span{char}, out int)"/> writes.</summary>
     internal const int MaxShortestDigits = 18;
 
@@ -340,8 +343,18 @@ internal static class DoubleConversion
         }
         else
         {
+            // No midpoint between two doubles has more than 767 significant digits. Replacing all digits after the
+            // first 768 by a single 1 (the dropped tail ends in a non-zero digit) therefore keeps the result exact
+            // and bounds the cost for arbitrarily long input.
+            var truncated = digitCount > MaxExactDigits;
+            if (truncated)
+            {
+                decimalExponent += digitCount - MaxExactDigits;
+                digitCount = MaxExactDigits;
+            }
             var significandText = new char[digitCount];
             for (var i = 0; i < digitCount; i++) significandText[i] = DigitAt(integerDigits, fractionDigits, first + i);
+            if (truncated) significandText[digitCount - 1] = '1';
             var digits = BigInteger.Parse(new string(significandText), NumberStyles.None, CultureInfo.InvariantCulture);
             magnitude = decimalExponent < 0
                 ? FromRatio(digits, BigInteger.Pow(10, (int)-decimalExponent))
