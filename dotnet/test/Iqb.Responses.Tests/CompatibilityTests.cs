@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -169,6 +170,31 @@ public sealed class CompatibilityTests
         Assert.Equal(double.PositiveInfinity, overflow.Score);
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<Response>("{\"id\":\"x\",\"score\":\"1\"}", IqbJson.Options));
         Assert.Null(JsonSerializer.Deserialize<Response>("{\"id\":\"x\",\"score\":null}", IqbJson.Options)!.Score);
+    }
+
+    [Fact]
+    public void Json_number_handling_applies_to_double_properties()
+    {
+        var reading = new JsonSerializerOptions(IqbJson.Options)
+        {
+            NumberHandling = JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.AllowNamedFloatingPointLiterals
+        };
+        double? Score(string json) =>
+            JsonSerializer.Deserialize<Response>("{\"id\":\"x\",\"score\":" + json + "}", reading)!.Score;
+        Assert.Equal(1.5d, Score("\"1.5\""));
+        Assert.Equal(0.30000000000000004d, Score("\"0.30000000000000004\""));
+        Assert.Equal(1.5d, Score("1.5"));
+        Assert.Equal(double.NaN, Score("\"NaN\""));
+        Assert.Equal(double.NegativeInfinity, Score("\"-Infinity\""));
+        Assert.Throws<JsonException>(() => Score("\"1.5x\""));
+        Assert.Throws<JsonException>(() => Score("\"1e400\""));
+        Assert.EndsWith(",\"score\":\"NaN\"}",
+            JsonSerializer.Serialize(new Response { Id = "x", Score = double.NaN }, reading));
+
+        var writing = new JsonSerializerOptions(IqbJson.Options) { NumberHandling = JsonNumberHandling.WriteAsString };
+        Assert.EndsWith(",\"score\":\"0.30000000000000004\"}",
+            JsonSerializer.Serialize(new Response { Id = "x", Score = 0.30000000000000004d }, writing));
+        Assert.EndsWith(",\"score\":\"1E+21\"}", JsonSerializer.Serialize(new Response { Id = "x", Score = 1e21d }, writing));
     }
 
     [Theory]
