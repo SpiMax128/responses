@@ -1,5 +1,6 @@
 // Grisu3 is a C# port of the shortest mode of double-conversion/fast-dtoa.cc, cached-powers.cc and diy-fp.h
-// from https://github.com/google/double-conversion, which carry this notice:
+// from https://github.com/google/double-conversion, which carry this notice with the copyright years 2012,
+// 2006-2008 and 2010 respectively:
 //
 // Copyright 2012 the V8 project authors. All rights reserved.
 // Redistribution and use in source and binary forms, with or without
