@@ -306,6 +306,90 @@ public sealed class CompatibilityTests
         Assert.Equal(BitConverter.DoubleToInt64Bits(readBack), BitConverter.DoubleToInt64Bits((double)clone.Value!));
     }
 
+    public static TheoryData<object, string> NumberCollections => new()
+    {
+        { new float[] { 0.1f, -2.5f, 1e10f }, "[0.1,-2.5,1E+10]" },
+        { new List<float> { 0.1f, -2.5f, 1e10f }, "[0.1,-2.5,1E+10]" },
+        { new float?[] { 0.1f, null, 1e10f }, "[0.1,null,1E+10]" },
+        { new List<float?> { 0.1f, null, 1e10f }, "[0.1,null,1E+10]" },
+        { new double[] { 0.1, -2.5, 1e300 }, "[0.1,-2.5,1E+300]" },
+        { new List<double> { 0.1, -2.5, 1e300 }, "[0.1,-2.5,1E+300]" },
+        { new double?[] { 0.1, null, 1e300 }, "[0.1,null,1E+300]" },
+        { new List<double?> { 0.1, null, 1e300 }, "[0.1,null,1E+300]" },
+        { new ReadOnlyMemory<float>([0.1f, -2.5f, 1e10f]), "[0.1,-2.5,1E+10]" },
+        { new Memory<float>([0.1f, -2.5f, 1e10f]), "[0.1,-2.5,1E+10]" },
+        { new ReadOnlyMemory<double>([0.1, -2.5, 1e300]), "[0.1,-2.5,1E+300]" },
+        { new Memory<double?>([0.1, null, 1e300]), "[0.1,null,1E+300]" }
+    };
+
+    [Theory]
+    [MemberData(nameof(NumberCollections))]
+    public void Number_collections_are_written_like_System_Text_Json_on_NET_10(object value, string expected)
+    {
+        Assert.Equal("{\"id\":\"x\",\"status\":\"UNSET\",\"value\":" + expected + "}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = value }, IqbJson.Options));
+    }
+
+    public static TheoryData<JsonNumberHandling, object, string> NumberCollectionsWithNumberHandling => new()
+    {
+        { JsonNumberHandling.WriteAsString, new float[] { 0.1f, 1e10f }, "[\"0.1\",\"1E+10\"]" },
+        { JsonNumberHandling.WriteAsString, new List<double?> { 0.1, null, 1e300 }, "[\"0.1\",null,\"1E+300\"]" },
+        { JsonNumberHandling.WriteAsString, new double[] { double.NaN }, "[\"NaN\"]" },
+        { JsonNumberHandling.AllowNamedFloatingPointLiterals, new float[] { 0.1f, float.NegativeInfinity }, "[0.1,\"-Infinity\"]" },
+        { JsonNumberHandling.AllowNamedFloatingPointLiterals, new Memory<double>([double.PositiveInfinity]), "[\"Infinity\"]" },
+        { JsonNumberHandling.AllowReadingFromString, new List<float> { 0.1f }, "[0.1]" }
+    };
+
+    [Theory]
+    [MemberData(nameof(NumberCollectionsWithNumberHandling))]
+    public void Number_collections_are_written_with_the_number_handling_of_System_Text_Json(
+        JsonNumberHandling handling, object value, string expected)
+    {
+        var options = new JsonSerializerOptions(IqbJson.Options) { NumberHandling = handling };
+        Assert.Equal("{\"id\":\"x\",\"status\":\"UNSET\",\"value\":" + expected + "}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = value }, options));
+    }
+
+    [Fact]
+    public void Number_collections_are_written_by_the_converters_of_the_options()
+    {
+        var options = new JsonSerializerOptions(IqbJson.Options);
+        options.Converters.Add(new FixedListConverter());
+        options.Converters.Add(new FixedSingleConverter());
+        Assert.Equal("{\"id\":\"x\",\"status\":\"UNSET\",\"value\":\"list\"}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = new List<float> { 0.1f } }, options));
+        Assert.Equal("{\"id\":\"x\",\"status\":\"UNSET\",\"value\":[\"single\"]}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = new float[] { 0.1f } }, options));
+    }
+
+    private sealed class FixedListConverter : JsonConverter<List<float>>
+    {
+        public override List<float> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, List<float> value, JsonSerializerOptions options) =>
+            writer.WriteStringValue("list");
+    }
+
+    private sealed class FixedSingleConverter : JsonConverter<float>
+    {
+        public override float Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, float value, JsonSerializerOptions options) =>
+            writer.WriteStringValue("single");
+    }
+
+    [Fact]
+    public void Number_collections_keep_the_reference_metadata_of_System_Text_Json()
+    {
+        var options = new JsonSerializerOptions(IqbJson.Options) { ReferenceHandler = ReferenceHandler.Preserve };
+        Assert.Equal("{\"$id\":\"1\",\"id\":\"x\",\"status\":\"UNSET\",\"value\":{\"$id\":\"1\",\"$values\":[0.1,null]}}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = new List<float?> { 0.1f, null } }, options));
+        Assert.Equal("{\"$id\":\"1\",\"id\":\"x\",\"status\":\"UNSET\",\"value\":[0.1]}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = new float[] { 0.1f } }, options));
+    }
+
     [Fact]
     public void Float_values_are_coded_like_their_text()
     {
@@ -325,6 +409,49 @@ public sealed class CompatibilityTests
             ]
         };
         var result = CodingFactory.Code(new Response { Id = "x", Status = ResponseStatus.ValueChanged, Value = 0.1f }, coding);
+        Assert.Equal(ResponseStatus.CodingComplete, result.Status);
+        Assert.Equal(1d, result.Code);
+    }
+
+    public static TheoryData<object> NumberCollectionsWithOneTenth => new()
+    {
+        new float[] { 0.1f },
+        new List<float> { 0.1f },
+        new float?[] { 0.1f },
+        new List<float?> { 0.1f },
+        new double[] { 0.1 },
+        new List<double> { 0.1 },
+        new ReadOnlyMemory<float>([0.1f]),
+        new Memory<float>([0.1f])
+    };
+
+    [Theory]
+    [MemberData(nameof(NumberCollectionsWithOneTenth))]
+    public void Number_collection_elements_are_coded_like_their_text(object value)
+    {
+        var coding = new VariableCodingData
+        {
+            Id = "x",
+            SourceType = "BASE",
+            Codes =
+            [
+                new CodeData
+                {
+                    Id = 1d,
+                    Type = "FULL_CREDIT",
+                    Score = 1d,
+                    RuleSets =
+                    [
+                        new RuleSet
+                        {
+                            ValueArrayPos = "ANY_OPEN",
+                            Rules = [new CodingRule { Method = "NUMERIC_MATCH", Parameters = ["0.1"] }]
+                        }
+                    ]
+                }
+            ]
+        };
+        var result = CodingFactory.Code(new Response { Id = "x", Status = ResponseStatus.ValueChanged, Value = value }, coding);
         Assert.Equal(ResponseStatus.CodingComplete, result.Status);
         Assert.Equal(1d, result.Code);
     }

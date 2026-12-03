@@ -67,7 +67,7 @@ public sealed class ResponseValueJsonConverter : JsonConverter<object>
         JsonValue.Write(writer, value, options);
 }
 
-internal static class JsonValue
+internal static partial class JsonValue
 {
     internal static object? ReadScalar(ref Utf8JsonReader reader) => reader.TokenType switch
     {
@@ -173,8 +173,17 @@ internal static class JsonValue
                 writer.WriteEndArray();
                 break;
             default:
-                JsonSerializer.Serialize(writer, value, value.GetType(), options);
+                var written = false;
+                WriteNumberCollection(writer, value, options, ref written);
+                if (!written) JsonSerializer.Serialize(writer, value, value.GetType(), options);
                 break;
         }
     }
+
+    /// <summary>
+    /// Writes a typed collection of floats or doubles like <see cref="WriteSingle"/> and <see cref="WriteDouble"/>
+    /// where System.Text.Json does not: implemented in <c>Polyfills/JsonValue.NumberCollections.cs</c> for
+    /// netstandard2.0.
+    /// </summary>
+    static partial void WriteNumberCollection(Utf8JsonWriter writer, object value, JsonSerializerOptions options, ref bool written);
 }

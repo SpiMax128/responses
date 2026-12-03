@@ -84,28 +84,8 @@ internal sealed class ExactDoubleJsonConverter(JsonTypeInfo declaringType, JsonP
         throw new JsonException();
     }
 
-    internal static void Write(Utf8JsonWriter writer, double value, JsonNumberHandling handling)
-    {
-        // Like System.Text.Json, either flag writes non-finite values as named literals.
-        if (!double.IsFinite(value) &&
-            (handling & (JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowNamedFloatingPointLiterals)) != 0)
-        {
-            writer.WriteStringValue(double.IsNaN(value) ? "NaN" : value > 0 ? "Infinity" : "-Infinity");
-        }
-        else if (double.IsFinite(value) && (handling & JsonNumberHandling.WriteAsString) != 0)
-        {
-            // Written raw, because WriteStringValue would escape the '+' of exponents.
-            Span<char> text = stackalloc char[DoubleConversion.MaxRoundTripLength + 2];
-            text[0] = '"';
-            var length = DoubleConversion.FormatRoundTrip(value, text.Slice(1)) + 1;
-            text[length++] = '"';
-            writer.WriteRawValue(text.Slice(0, length), skipInputValidation: true);
-        }
-        else
-        {
-            JsonValue.WriteDouble(writer, value);
-        }
-    }
+    internal static void Write(Utf8JsonWriter writer, double value, JsonNumberHandling handling) =>
+        JsonValue.WriteNumber(writer, value, isSingle: false, handling);
 }
 
 /// <summary>Reads and writes a nullable <see cref="double"/> property like <see cref="ExactDoubleJsonConverter"/>.</summary>
