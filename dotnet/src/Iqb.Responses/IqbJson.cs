@@ -110,7 +110,7 @@ internal static partial class JsonValue
         if (double.IsFinite(value))
         {
             Span<char> text = stackalloc char[DoubleConversion.MaxRoundTripLength];
-            writer.WriteRawValue(text.Slice(0, DoubleConversion.FormatRoundTrip(value, text)), skipInputValidation: true);
+            WriteNumberText(writer, text.Slice(0, DoubleConversion.FormatRoundTrip(value, text)));
         }
         else
         {
@@ -130,7 +130,27 @@ internal static partial class JsonValue
             return;
         }
         Span<char> text = stackalloc char[DoubleConversion.MaxRoundTripLength];
-        writer.WriteRawValue(text.Slice(0, DoubleConversion.FormatRoundTrip(value, text)), skipInputValidation: true);
+        WriteNumberText(writer, text.Slice(0, DoubleConversion.FormatRoundTrip(value, text)));
+    }
+
+    /// <summary>
+    /// Writes the JSON number <paramref name="text"/> unchanged. <see cref="Utf8JsonWriter.WriteRawValue(ReadOnlySpan{char}, bool)"/>
+    /// does not indent, so indented output takes the text through a <see cref="JsonElement"/>, which writes it unchanged
+    /// and indented like any other number.
+    /// </summary>
+    private static void WriteNumberText(Utf8JsonWriter writer, ReadOnlySpan<char> text)
+    {
+        if (!writer.Options.Indented)
+        {
+            writer.WriteRawValue(text, skipInputValidation: true);
+            return;
+        }
+        // JSON number text is ASCII.
+        Span<byte> utf8 = stackalloc byte[text.Length];
+        for (var i = 0; i < text.Length; i++) utf8[i] = (byte)text[i];
+        var reader = new Utf8JsonReader(utf8);
+        using var document = JsonDocument.ParseValue(ref reader);
+        document.RootElement.WriteTo(writer);
     }
 
     internal static void Write(Utf8JsonWriter writer, object? value, JsonSerializerOptions options)

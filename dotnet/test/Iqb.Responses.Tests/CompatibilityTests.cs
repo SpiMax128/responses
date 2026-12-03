@@ -381,6 +381,19 @@ public sealed class CompatibilityTests
     }
 
     [Fact]
+    public void Numbers_are_indented_like_other_values()
+    {
+        var options = new JsonSerializerOptions(IqbJson.Options) { WriteIndented = true, NewLine = "\n" };
+        Assert.Equal("{\n  \"id\": \"x\",\n  \"status\": \"UNSET\",\n  \"value\": [\n    0.1,\n    2,\n    1E+21\n  ]\n}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = new List<object> { 0.1, 2d, 1e21 } }, options));
+        Assert.Equal("{\n  \"id\": \"x\",\n  \"status\": \"UNSET\",\n  \"value\": [\n    0.1,\n    1E+10\n  ]\n}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = new float[] { 0.1f, 1e10f } }, options));
+        options = new JsonSerializerOptions(options) { NumberHandling = JsonNumberHandling.WriteAsString };
+        Assert.Equal("{\n  \"id\": \"x\",\n  \"status\": \"UNSET\",\n  \"value\": [\n    \"0.1\",\n    \"1E+10\"\n  ]\n}",
+            JsonSerializer.Serialize(new Response { Id = "x", Value = new List<float> { 0.1f, 1e10f } }, options));
+    }
+
+    [Fact]
     public void Number_collections_keep_the_reference_metadata_of_System_Text_Json()
     {
         var options = new JsonSerializerOptions(IqbJson.Options) { ReferenceHandler = ReferenceHandler.Preserve };
