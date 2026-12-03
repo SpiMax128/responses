@@ -9,8 +9,32 @@ namespace Iqb.Responses;
 /// .NET Framework neither formats nor parses doubles with more than 15 significant digits correctly, so the
 /// netstandard2.0 build cannot rely on the runtime for ECMAScript-compatible results.
 /// </summary>
-internal static class DoubleConversion
+internal static partial class DoubleConversion
 {
+    /// <summary>
+    /// Whether numbers are parsed with <see cref="TryParse(ReadOnlySpan{char}, out double)"/> instead of the runtime:
+    /// set in <c>Polyfills/DoubleConversion.OwnParser.cs</c> for netstandard2.0. The runtime parser of .NET 10 is
+    /// exact, that of .NET Framework is not.
+    /// </summary>
+    internal static bool UsesOwnParser { get; } = GetUsesOwnParser();
+
+    private static bool GetUsesOwnParser()
+    {
+        var own = false;
+        UseOwnParser(ref own);
+        return own;
+    }
+
+    static partial void UseOwnParser(ref bool own);
+
+    /// <summary>
+    /// Parses decimal text that the caller has already scanned: with <c>double.TryParse</c> or, where
+    /// <see cref="UsesOwnParser"/>, with <see cref="TryParse(string, out double)"/>.
+    /// </summary>
+    internal static bool TryParseNumber(string text, out double value) => UsesOwnParser
+        ? TryParse(text, out value)
+        : double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+
     private static readonly BigInteger TwoPow52 = BigInteger.One << 52;
     private static readonly BigInteger TwoPow53 = BigInteger.One << 53;
 
@@ -70,13 +94,35 @@ internal static class DoubleConversion
     /// </summary>
     internal static (string Digits, int PointPosition) ShortestDigits(float value)
     {
-        var bits = BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
+        Span<char> digits = stackalloc char[MaxShortestDigits];
+        var length = ShortestDigits(value, digits, out var pointPosition);
+        return (digits.Slice(0, length).ToString(), pointPosition);
+    }
+
+    /// <summary>
+    /// Writes the digits described by <see cref="ShortestDigits(float)"/> to <paramref name="digits"/>, which holds
+    /// at least <see cref="MaxShortestDigits"/> characters, and returns their number.
+    /// </summary>
+    /// <remarks>
+    /// Like the single-precision shortest mode of double-conversion, this runs Grisu3 on the rounding interval of the
+    /// float and falls back to exact integer arithmetic where Grisu3 cannot guarantee the result.
+    /// </remarks>
+    internal static int ShortestDigits(float value, Span<char> digits, out int pointPosition)
+    {
+        var bits = BitConverter.SingleToInt32Bits(value);
         var biasedExponent = (bits >> 23) & 0xFF;
         var fraction = bits & 0x7FFFFF;
-        return ShortestDigitsExact(
-            biasedExponent == 0 ? fraction : fraction | (1 << 23),
-            biasedExponent == 0 ? -149 : biasedExponent - 150,
-            fraction == 0 && biasedExponent > 1);
+        var mantissa = biasedExponent == 0 ? fraction : fraction | (1 << 23);
+        var exponent = biasedExponent == 0 ? -149 : biasedExponent - 150;
+        // At an exact power of two the next smaller float is only half as far away as the next larger one.
+        var asymmetric = fraction == 0 && biasedExponent > 1;
+        if (Grisu3.TryShortest((ulong)mantissa, exponent, asymmetric, digits, out var length, out pointPosition))
+            return length;
+
+        var (exactDigits, exactPointPosition) = ShortestDigitsExact(mantissa, exponent, asymmetric);
+        exactDigits.AsSpan().CopyTo(digits);
+        pointPosition = exactPointPosition;
+        return exactDigits.Length;
     }
 
     /// <summary>
@@ -200,8 +246,9 @@ internal static class DoubleConversion
     {
         var negative = value < 0 || (value == 0f && float.IsNegativeInfinity(1f / value));
         if (value == 0f) return FormatRoundTrip(negative, "0".AsSpan(), 1, 9, destination);
-        var (digits, pointPosition) = ShortestDigits(Math.Abs(value));
-        return FormatRoundTrip(negative, digits.AsSpan(), pointPosition, 9, destination);
+        Span<char> digits = stackalloc char[MaxShortestDigits];
+        var digitCount = ShortestDigits(Math.Abs(value), digits, out var pointPosition);
+        return FormatRoundTrip(negative, digits.Slice(0, digitCount), pointPosition, 9, destination);
     }
 
     /// <summary>
@@ -341,6 +388,14 @@ internal static class DoubleConversion
                 ? significand / ExactPowersOfTen[-decimalExponent]
                 : significand * ExactPowersOfTen[decimalExponent];
         }
+        else if (digitCount <= 19 && decimalExponent is >= -19 and <= 19)
+        {
+            // The significand and the power of ten fit into unsigned longs, so 128-bit integers round exactly.
+            var significand = 0UL;
+            for (var i = first; i <= last; i++)
+                significand = significand * 10 + (ulong)(DigitAt(integerDigits, fractionDigits, i) - '0');
+            magnitude = FromSmallDecimal(significand, (int)decimalExponent);
+        }
         else
         {
             // No midpoint between two doubles has more than 767 significant digits. Replacing all digits after the
@@ -352,17 +407,163 @@ internal static class DoubleConversion
                 decimalExponent += digitCount - MaxExactDigits;
                 digitCount = MaxExactDigits;
             }
-            var significandText = new char[digitCount];
-            for (var i = 0; i < digitCount; i++) significandText[i] = DigitAt(integerDigits, fractionDigits, first + i);
-            if (truncated) significandText[digitCount - 1] = '1';
-            var digits = BigInteger.Parse(new string(significandText), NumberStyles.None, CultureInfo.InvariantCulture);
+            BigInteger digits;
+            if (digitCount <= 19)
+            {
+                // Up to 19 digits fit into an unsigned long.
+                var significand = 0UL;
+                for (var i = first; i <= last; i++)
+                    significand = significand * 10 + (ulong)(DigitAt(integerDigits, fractionDigits, i) - '0');
+                digits = significand;
+            }
+            else
+            {
+                var significandText = new char[digitCount];
+                for (var i = 0; i < digitCount; i++) significandText[i] = DigitAt(integerDigits, fractionDigits, first + i);
+                if (truncated) significandText[digitCount - 1] = '1';
+                digits = BigInteger.Parse(new string(significandText), NumberStyles.None, CultureInfo.InvariantCulture);
+            }
             magnitude = decimalExponent < 0
-                ? FromRatio(digits, BigInteger.Pow(10, (int)-decimalExponent))
-                : FromRatio(digits * BigInteger.Pow(10, (int)decimalExponent), BigInteger.One);
+                ? FromRatio(digits, PowerOfTen((int)-decimalExponent))
+                : FromRatio(digits * PowerOfTen((int)decimalExponent), BigInteger.One);
         }
         value = negative ? -magnitude : magnitude;
         return true;
     }
+
+    private static readonly ulong[] UInt64PowersOfTen =
+    [
+        1UL, 10UL, 100UL, 1000UL, 10000UL, 100000UL, 1000000UL, 10000000UL, 100000000UL, 1000000000UL,
+        10000000000UL, 100000000000UL, 1000000000000UL, 10000000000000UL, 100000000000000UL, 1000000000000000UL,
+        10000000000000000UL, 100000000000000000UL, 1000000000000000000UL, 10000000000000000000UL
+    ];
+
+    /// <summary>
+    /// Rounds the positive <paramref name="significand"/> × 10^<paramref name="exponent"/>, with
+    /// |<paramref name="exponent"/>| ≤ 19, to the nearest double, half to even, like <see cref="FromRatio"/> but with
+    /// 128-bit integers: the product, or a quotient of at least 54 bits and its remainder, is exact.
+    /// </summary>
+    private static double FromSmallDecimal(ulong significand, int exponent)
+    {
+        unchecked
+        {
+            // The value is (high, low) × 2^-shift, plus a fraction below that if inexact.
+            ulong high, low;
+            int shift;
+            bool inexact;
+            if (exponent >= 0)
+            {
+                low = Multiply(significand, UInt64PowersOfTen[exponent], out high);
+                shift = 0;
+                inexact = false;
+            }
+            else
+            {
+                // Long division of significand × 2^shift. The remainder stays below the divisor, so it can take as
+                // many further bits at once as the divisor leaves free; only 10^19 > 2^63 leaves none, and there a
+                // doubled remainder that overflows is above the divisor.
+                var divisor = UInt64PowersOfTen[-exponent];
+                var divisorLength = BitLength(divisor);
+                shift = Math.Max(0, 54 + divisorLength - BitLength(significand));
+                var quotient = significand / divisor;
+                var remainder = significand - quotient * divisor;
+                for (var remaining = shift; remaining > 0;)
+                {
+                    var step = Math.Min(remaining, 63 - divisorLength);
+                    if (step > 0)
+                    {
+                        remainder <<= step;
+                        var digit = remainder / divisor;
+                        quotient = (quotient << step) | digit;
+                        remainder -= digit * divisor;
+                        remaining -= step;
+                    }
+                    else
+                    {
+                        var overflow = remainder >> 63 != 0;
+                        remainder <<= 1;
+                        quotient <<= 1;
+                        if (overflow || remainder >= divisor)
+                        {
+                            remainder -= divisor;
+                            quotient |= 1;
+                        }
+                        remaining--;
+                    }
+                }
+                high = 0;
+                low = quotient;
+                inexact = remainder != 0;
+            }
+
+            // Keep the top 53 bits and round by the next bit and any bits or fraction below it.
+            var length = high != 0 ? 64 + BitLength(high) : BitLength(low);
+            var extra = length - 53;
+            ulong mantissa;
+            var roundUp = false;
+            if (extra <= 0)
+            {
+                mantissa = low << -extra;
+            }
+            else
+            {
+                mantissa = extra < 64 ? (low >> extra) | (high << (64 - extra)) : high >> (extra - 64);
+                var roundBit = extra - 1 < 64 ? (low >> (extra - 1)) & 1 : (high >> (extra - 65)) & 1;
+                var sticky = inexact || AnyBitBelow(high, low, extra - 1);
+                roundUp = roundBit != 0 && (sticky || (mantissa & 1) != 0);
+            }
+            var binaryExponent = extra - shift;
+            if (roundUp && ++mantissa == 1UL << 53)
+            {
+                mantissa >>= 1;
+                binaryExponent++;
+            }
+            // From 10^-4 to below 2^128, every result is a normal double.
+            return BitConverter.Int64BitsToDouble(
+                ((long)(binaryExponent + 52 + 1023) << 52) | (long)(mantissa - (1UL << 52)));
+        }
+    }
+
+    /// <summary>Returns the low 64 bits of <paramref name="a"/> × <paramref name="b"/> and the high ones in <paramref name="high"/>.</summary>
+    private static ulong Multiply(ulong a, ulong b, out ulong high)
+    {
+        unchecked
+        {
+            ulong aLow = (uint)a, aHigh = a >> 32, bLow = (uint)b, bHigh = b >> 32;
+            var lowLow = aLow * bLow;
+            var lowHigh = aLow * bHigh;
+            var highLow = aHigh * bLow;
+            var middle = (lowLow >> 32) + (uint)lowHigh + (uint)highLow;
+            high = aHigh * bHigh + (lowHigh >> 32) + (highLow >> 32) + (middle >> 32);
+            return (middle << 32) | (uint)lowLow;
+        }
+    }
+
+    /// <summary>Whether any of the lowest <paramref name="count"/> bits of (<paramref name="high"/>, <paramref name="low"/>) is set.</summary>
+    private static bool AnyBitBelow(ulong high, ulong low, int count) =>
+        count <= 0 ? false
+        : count < 64 ? (low & ((1UL << count) - 1)) != 0
+        : low != 0 || (count > 64 && (high & ((1UL << (count - 64)) - 1)) != 0);
+
+    private static int BitLength(ulong value)
+    {
+        var bits = 0;
+        for (; value > 0; value >>= 1) bits++;
+        return bits;
+    }
+
+    private static readonly BigInteger[] SmallPowersOfTen = CreateSmallPowersOfTen();
+
+    private static BigInteger[] CreateSmallPowersOfTen()
+    {
+        var powers = new BigInteger[64];
+        powers[0] = BigInteger.One;
+        for (var i = 1; i < powers.Length; i++) powers[i] = powers[i - 1] * 10;
+        return powers;
+    }
+
+    private static BigInteger PowerOfTen(int exponent) =>
+        exponent < SmallPowersOfTen.Length ? SmallPowersOfTen[exponent] : BigInteger.Pow(10, exponent);
 
     private static char DigitAt(ReadOnlySpan<char> integerDigits, ReadOnlySpan<char> fractionDigits, int index) =>
         index < integerDigits.Length ? integerDigits[index] : fractionDigits[index - integerDigits.Length];
@@ -371,7 +572,10 @@ internal static class DoubleConversion
     private static double FromRatio(BigInteger numerator, BigInteger denominator)
     {
         // Find the binary exponent for which the quotient is a 53-bit mantissa (fewer bits only when subnormal).
-        var binaryExponent = Math.Max(BitLength(numerator) - BitLength(denominator) - 53, -1074);
+        // The quotient lies in [2^(difference - 1), 2^(difference + 1)); one comparison decides which half.
+        var difference = BitLength(numerator) - BitLength(denominator);
+        var belowPower = difference >= 0 ? numerator < denominator << difference : numerator << -difference < denominator;
+        var binaryExponent = Math.Max(difference - (belowPower ? 1 : 0) - 52, -1074);
         while (true)
         {
             var scaledNumerator = binaryExponent >= 0 ? numerator : numerator << -binaryExponent;
@@ -407,6 +611,7 @@ internal static class DoubleConversion
 
     private static int BitLength(BigInteger value)
     {
+        if (value <= ulong.MaxValue) return BitLength((ulong)value);
         var bytes = value.ToByteArray();
         var length = (bytes.Length - 1) * 8;
         for (int top = bytes[bytes.Length - 1]; top > 0; top >>= 1) length++;

@@ -54,9 +54,10 @@ internal static class Grisu3
         CreateCachedPowers();
 
     /// <summary>
-    /// Tries to find the shortest decimal that reads back as the positive double
+    /// Tries to find the shortest decimal that reads back as the positive double or float
     /// <paramref name="mantissa"/> × 2^<paramref name="exponent"/>, as <see cref="DoubleConversion.ShortestDigits(double)"/>
-    /// describes it, writing at most <see cref="DoubleConversion.MaxShortestDigits"/> digits.
+    /// describes it, writing at most <see cref="DoubleConversion.MaxShortestDigits"/> digits. The rounding interval
+    /// follows from the mantissa and exponent, so this serves both precisions.
     /// </summary>
     internal static bool TryShortest(
         ulong mantissa, int exponent, bool asymmetric, Span<char> digits, out int length, out int pointPosition)

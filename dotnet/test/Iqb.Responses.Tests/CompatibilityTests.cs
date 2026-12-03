@@ -78,6 +78,15 @@ public sealed class CompatibilityTests
     [InlineData("1e400", double.PositiveInfinity)]
     [InlineData("1e-400", 0d)]
     [InlineData("00012.3400e002", 1234d)]
+    [InlineData("0.14285714285714285", 0.14285714285714285d)]
+    [InlineData("9007199254740993.5", 9007199254740994d)]
+    [InlineData("18014398509481985", 18014398509481984d)]
+    [InlineData("18014398509481986", 18014398509481984d)]
+    [InlineData("18014398509481990", 18014398509481992d)]
+    [InlineData("1234567890123456789", 1234567890123456789d)]
+    [InlineData("9999999999999999999e19", 9.999999999999999999e37d)]
+    [InlineData("18446744073709551615e-19", 1.8446744073709551615d)]
+    [InlineData("1.234567890123456e-4", 1.234567890123456e-4d)]
     public void Number_parsing_is_correctly_rounded(string text, double expected)
     {
         Assert.True(DoubleConversion.TryParse(text, out var actual));
@@ -401,6 +410,18 @@ public sealed class CompatibilityTests
             JsonSerializer.Serialize(new Response { Id = "x", Value = new List<float?> { 0.1f, null } }, options));
         Assert.Equal("{\"$id\":\"1\",\"id\":\"x\",\"status\":\"UNSET\",\"value\":[0.1]}",
             JsonSerializer.Serialize(new Response { Id = "x", Value = new float[] { 0.1f } }, options));
+    }
+
+    [Fact]
+    public void Number_text_is_rounded_exactly_wherever_it_is_parsed()
+    {
+        // Only the digits after the 17th decide that this rounds up to 2^53 + 2.
+        const string text = "9007199254740993.00000000000000000001";
+        const double expected = 9007199254740994d;
+        Assert.Equal(expected, ValueTransforms.GetValueAsNumber(text));
+        Assert.Equal(expected, ValueTransforms.ParseFloatPrefix(text));
+        Assert.Equal(expected, SolverExpression.Evaluate(text));
+        Assert.Equal(expected, JsonSerializer.Deserialize<Response>("{\"id\":\"x\",\"value\":" + text + "}", IqbJson.Options)!.Value);
     }
 
     [Fact]

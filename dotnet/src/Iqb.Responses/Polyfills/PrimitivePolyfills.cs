@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace System;
 
 internal static class PrimitivePolyfills
@@ -5,6 +7,18 @@ internal static class PrimitivePolyfills
     extension(double)
     {
         public static bool IsFinite(double d) => !double.IsNaN(d) && !double.IsInfinity(d);
+    }
+
+    extension(BitConverter)
+    {
+        public static int SingleToInt32Bits(float value) => new SingleBits { Single = value }.Int32;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct SingleBits
+    {
+        [FieldOffset(0)] public float Single;
+        [FieldOffset(0)] public int Int32;
     }
 
     extension(Math)

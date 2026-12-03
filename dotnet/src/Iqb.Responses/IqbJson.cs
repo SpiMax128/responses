@@ -80,14 +80,14 @@ internal static partial class JsonValue
     };
 
     /// <summary>
-    /// Reads a JSON number with <see cref="DoubleConversion.TryParse(ReadOnlySpan{char}, out double)"/>, so that
-    /// every target rounds it identically. System.Text.Json parses through the runtime, which on .NET Framework does
-    /// not round numbers with more than 15 significant digits correctly.
+    /// Reads a JSON number with System.Text.Json or, where <see cref="DoubleConversion.UsesOwnParser"/>, with
+    /// <see cref="DoubleConversion.TryParse(ReadOnlySpan{char}, out double)"/>, so that every target rounds it
+    /// identically.
     /// </summary>
     internal static double ReadDouble(ref Utf8JsonReader reader)
     {
-        // Other tokens are rejected by GetDouble exactly as without this converter.
-        if (reader.TokenType != JsonTokenType.Number) return reader.GetDouble();
+        // Other tokens are rejected by GetDouble on every target.
+        if (!DoubleConversion.UsesOwnParser || reader.TokenType != JsonTokenType.Number) return reader.GetDouble();
         ReadOnlySpan<byte> bytes = reader.HasValueSequence
             ? System.Buffers.BuffersExtensions.ToArray(reader.ValueSequence)
             : reader.ValueSpan;

@@ -56,10 +56,24 @@ internal static partial class ValueTransforms
     internal static string ToShortestRoundTripString(double value)
     {
         if (value == 0d) return "0E0";
-        if (value < 0) return "-" + ToShortestRoundTripString(-value);
 
-        var (digits, pointPosition) = DoubleConversion.ShortestDigits(value);
-        return digits + "E" + (pointPosition - digits.Length).ToString(CultureInfo.InvariantCulture);
+        // A sign, the digits, "E" and an exponent from -340 through 308.
+        Span<char> text = stackalloc char[DoubleConversion.MaxShortestDigits + 6];
+        var length = 0;
+        if (value < 0) text[length++] = '-';
+        var digitCount = DoubleConversion.ShortestDigits(Math.Abs(value), text.Slice(length), out var pointPosition);
+        length += digitCount;
+        text[length++] = 'E';
+        var exponent = pointPosition - digitCount;
+        if (exponent < 0)
+        {
+            text[length++] = '-';
+            exponent = -exponent;
+        }
+        if (exponent >= 100) text[length++] = (char)('0' + exponent / 100);
+        if (exponent >= 10) text[length++] = (char)('0' + exponent / 10 % 10);
+        text[length++] = (char)('0' + exponent % 10);
+        return text.Slice(0, length).ToString();
     }
 
     public static double? GetValueAsNumber(object? value)
@@ -86,7 +100,7 @@ internal static partial class ValueTransforms
                 {
                     return null;
                 }
-                return DoubleConversion.TryParse(normalized, out var parsed)
+                return DoubleConversion.TryParseNumber(normalized, out var parsed)
                     ? parsed
                     : null;
             default:
@@ -101,7 +115,7 @@ internal static partial class ValueTransforms
             return null;
         }
         var match = ParseFloatRegex().Match(EcmaScript.TrimStart(text));
-        return match.Success && DoubleConversion.TryParse(match.Value, out var value)
+        return match.Success && DoubleConversion.TryParseNumber(match.Value, out var value)
             ? value
             : null;
     }
